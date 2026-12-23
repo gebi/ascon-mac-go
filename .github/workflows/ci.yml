@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: go mod tidy
+        run: go mod tidy -diff
+      - run: go vet ./...
+      - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        # the oldest supported version and the current one
+        go: ["1.26", stable]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+      - run: go test -race ./...
+
+  # C reference implementation, planted bugs and platforms without a runner
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - run: go vet ./...
+        working-directory: integration
+      - name: compare with the reference implementation
+        run: go test -v -run 'TestReference|TestRandomVectors' .
+        working-directory: integration
+      - name: fuzz against the reference implementation
+        run: go test -run '^$' -fuzz FuzzReference -fuzztime 60s .
+        working-directory: integration
+      - name: mutation test
+        run: go test -run TestMutations -mutate .
+        working-directory: integration
+      - name: 32 bit
+        run: GOARCH=386 go test ./...
+      - name: runtime/secret
+        run: GOEXPERIMENT=runtimesecret go test ./...
+      - name: big endian
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user
+          GOARCH=s390x go test -exec qemu-s390x ./...
