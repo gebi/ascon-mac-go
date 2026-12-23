@@ -42,7 +42,8 @@ func mutations(src string) []mutation {
 	for _, r := range [][2]string{
 		{" ^ ", " | "}, {"&x", "|x"}, {" ^x", " x"}, {"^= ", "|= "}, {", -", ", "},
 		{" > ", " >= "}, {" >= ", " > "}, {" < ", " <= "}, {" != ", " == "}, {" += ", " = "},
-		{"permute(&d.state)", "_ = 0"}, {"permute(&d.initial)", "_ = 0"}, {"permute(&s)", "_ = 0"},
+		{"blocks(&d.initial, make([]byte, BlockSize))", "_ = 0"}, {"blocks(&d.state, d.buf[:])", "_ = 0"},
+		{"p = blocks(&d.state, p)", "_ = p"}, {"blocks(&s, last[:])", "_ = 0"},
 		{"d.Reset()", "_ = 0"}, {"d.n = 0", "_ = 0"}, {"p = p[c:]", "_ = p"},
 		{"c := *d", "c := digest{initial: d.initial}"},
 		{"Compare(tag, want)", "Compare(tag[len(tag)-1:], want[Size-1:])"},

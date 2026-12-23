@@ -6,6 +6,7 @@ import (
 	"errors"
 	"hash"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -155,9 +156,13 @@ func TestKeySize(t *testing.T) {
 }
 
 func BenchmarkSum(b *testing.B) {
-	key, msg := make([]byte, KeySize), make([]byte, 1024)
-	b.SetBytes(int64(len(msg)))
-	for b.Loop() {
-		Sum(key, msg)
+	for _, n := range []int{32, 1024} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			key, msg := make([]byte, KeySize), make([]byte, n)
+			b.SetBytes(int64(n))
+			for b.Loop() {
+				Sum(key, msg)
+			}
+		})
 	}
 }

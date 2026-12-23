@@ -58,7 +58,7 @@ func New(key []byte) (hash.Hash, error) {
 		return nil, fmt.Errorf("asconmac: key has %d bytes, need %d", len(key), KeySize)
 	}
 	d := &digest{initial: [5]uint64{iv, binary.LittleEndian.Uint64(key), binary.LittleEndian.Uint64(key[8:])}}
-	permute(&d.initial)
+	blocks(&d.initial, make([]byte, BlockSize)) // a zero block is just the permutation
 	d.Reset()
 	return d, nil
 }
@@ -85,13 +85,9 @@ func (d *digest) Write(p []byte) (int, error) {
 		if d.n < BlockSize {
 			return written, nil
 		}
-		absorb(&d.state, d.buf[:])
-		permute(&d.state)
+		blocks(&d.state, d.buf[:])
 	}
-	for ; len(p) >= BlockSize; p = p[BlockSize:] {
-		absorb(&d.state, p)
-		permute(&d.state)
-	}
+	p = blocks(&d.state, p)
 	d.n = copy(d.buf[:], p)
 	return written, nil
 }
@@ -103,18 +99,11 @@ func (d *digest) Sum(b []byte) []byte {
 	last[d.n] = 1 // padding
 
 	s := d.state
-	absorb(&s, last[:])
 	s[4] ^= 1 << 63 // domain separation
-	permute(&s)
+	blocks(&s, last[:])
 
 	b = binary.LittleEndian.AppendUint64(b, s[0])
 	return binary.LittleEndian.AppendUint64(b, s[1])
-}
-
-func absorb(s *[5]uint64, block []byte) {
-	for i := range BlockSize / 8 {
-		s[i] ^= binary.LittleEndian.Uint64(block[8*i:])
-	}
 }
 
 // Sum returns the tag of msg. It fails if the key doesn't have KeySize bytes.
@@ -141,30 +130,40 @@ func Verify(key, msg, tag []byte) error {
 	return nil
 }
 
-// permute is the 12 round Ascon permutation.
-func permute(s *[5]uint64) {
+// blocks absorbs the full blocks of p, each followed by the 12 round Ascon
+// permutation, and returns the rest of p. The state stays in registers from one
+// block to the next, storing it after every block is noticeably slower.
+func blocks(s *[5]uint64, p []byte) []byte {
 	x0, x1, x2, x3, x4 := s[0], s[1], s[2], s[3], s[4]
-	for c := uint64(0xf0); c >= 0x4b; c -= 0x0f {
-		x2 ^= c
+	for ; len(p) >= BlockSize; p = p[BlockSize:] {
+		x0 ^= binary.LittleEndian.Uint64(p)
+		x1 ^= binary.LittleEndian.Uint64(p[8:])
+		x2 ^= binary.LittleEndian.Uint64(p[16:])
+		x3 ^= binary.LittleEndian.Uint64(p[24:])
 
-		x0 ^= x4
-		x4 ^= x3
-		x2 ^= x1
-		t0 := x0 ^ ^x1&x2
-		t1 := x1 ^ ^x2&x3
-		t2 := x2 ^ ^x3&x4
-		t3 := x3 ^ ^x4&x0
-		t4 := x4 ^ ^x0&x1
-		t1 ^= t0
-		t0 ^= t4
-		t3 ^= t2
-		t2 = ^t2
+		for c := uint64(0xf0); c >= 0x4b; c -= 0x0f {
+			x2 ^= c
 
-		x0 = t0 ^ bits.RotateLeft64(t0, -19) ^ bits.RotateLeft64(t0, -28)
-		x1 = t1 ^ bits.RotateLeft64(t1, -61) ^ bits.RotateLeft64(t1, -39)
-		x2 = t2 ^ bits.RotateLeft64(t2, -1) ^ bits.RotateLeft64(t2, -6)
-		x3 = t3 ^ bits.RotateLeft64(t3, -10) ^ bits.RotateLeft64(t3, -17)
-		x4 = t4 ^ bits.RotateLeft64(t4, -7) ^ bits.RotateLeft64(t4, -41)
+			x0 ^= x4
+			x4 ^= x3
+			x2 ^= x1
+			t0 := x0 ^ ^x1&x2
+			t1 := x1 ^ ^x2&x3
+			t2 := x2 ^ ^x3&x4
+			t3 := x3 ^ ^x4&x0
+			t4 := x4 ^ ^x0&x1
+			t1 ^= t0
+			t0 ^= t4
+			t3 ^= t2
+			t2 = ^t2
+
+			x0 = t0 ^ bits.RotateLeft64(t0, -19) ^ bits.RotateLeft64(t0, -28)
+			x1 = t1 ^ bits.RotateLeft64(t1, -61) ^ bits.RotateLeft64(t1, -39)
+			x2 = t2 ^ bits.RotateLeft64(t2, -1) ^ bits.RotateLeft64(t2, -6)
+			x3 = t3 ^ bits.RotateLeft64(t3, -10) ^ bits.RotateLeft64(t3, -17)
+			x4 = t4 ^ bits.RotateLeft64(t4, -7) ^ bits.RotateLeft64(t4, -41)
+		}
 	}
 	*s = [5]uint64{x0, x1, x2, x3, x4}
+	return p
 }
